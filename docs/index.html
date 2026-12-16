@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>LifeBridgeChaos: x99 & Boss</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: #0f1118;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100dvh;
+      gap: 8px;
+      padding: 10px;
+    }
+    .hud {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #1a1f2e;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid #2d354d;
+      gap: 8px;
+    }
+    .badge {
+      background: linear-gradient(90deg, #7c3aed, #ec4899);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    canvas {
+      width: 100%;
+      max-width: 440px;
+      aspect-ratio: 440 / 680;
+      max-height: 72dvh;
+      background: #7ec8e3;
+      border-radius: 16px;
+      border: 2px solid #2d354d;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+      touch-action: none;
+      cursor: pointer;
+    }
+    .controls {
+      width: 100%;
+      max-width: 440px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    button {
+      background: #232a3e;
+      color: #fff;
+      border: 1px solid #384263;
+      padding: 10px 6px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.active {
+      background: #16a34a;
+      border-color: #22c55e;
+    }
+    button:active { transform: scale(0.97); }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div style="min-width:0;">
+      <div id="scenarioTitle" style="font-weight:700; font-size:14px;">სცენარი 1: წითელი ნაკადი</div>
+      <div id="chaosBanner" style="font-size:11px; color:#fbbf24; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">სირულე: ნორმალური რეჟიმი</div>
+    </div>
+    <div class="badge" id="multBadge">x1</div>
+  </div>
+
+  <canvas id="game" width="440" height="680"></canvas>
+
+  <div class="controls">
+    <button id="btnAuto" class="active">AUTO: ON</button>
+    <button id="btnBoost">+1 / x99</button>
+    <button id="btnChaos">სირულე</button>
+    <button id="btnNext">სცენარი</button>
+  </div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const scenarioTitleEl = document.getElementById("scenarioTitle");
+const chaosBannerEl = document.getElementById("chaosBanner");
+const multBadgeEl = document.getElementById("multBadge");
+const btnAuto = document.getElementById("btnAuto");
+
+const SCENARIOS = [
+  { name: "სცენარი 1: წითელი ნაკადი", mode: "horde", spawnRate: 1.0, enemyHp: 12, speed: 1.15, duration: 14 },
+  { name: "სცენარი 2: x99 შეტევა", mode: "horde", spawnRate: 1.45, enemyHp: 18, speed: 1.35, duration: 14 },
+  { name: "სცენარი 3: გიგანტური ბოს-რაინდი", mode: "boss", spawnRate: 0.45, enemyHp: 14, speed: 1.0, duration: 22 },
+  { name: "სცენარი 4: ხის კატაპულტები", mode: "catapult", spawnRate: 1.3, enemyHp: 22, speed: 1.25, duration: 15 }
+];
+
+const SILLY_EVENTS = [
+  "კოშკს ჩაეძინა — სროლა ნელია, მაგრამ 'მუხტი' x99 გახდა!",
+  "წითლებს ავიწყდათ სად მიდიან — ნაწილი უკან მიდის!",
+  "კოშკმა ჩართო 'ჰაიპი' — 2x დემიჯი!",
+  "ბოსს წელი ატკივდა — ძლივს დადის!",
+  "ხიდზე უჩინარი ქარია — ბურთები იხრება!",
+  "წითლებმა საუზმეზე ცილა ჭამეს — ზოგი გიგანტია!"
+];
+
+let state = {
+  autoPlay: true,
+  scenarioIdx: 0,
+  scenarioElapsed: 0,
+  score: 0,
+  multiplier: 1,
+  aimX: 220,
+  fireCooldown: 0,
+  spawnTimer: 0,
+  autoChaosTimer: 5,
+  chaosText: "სირულე: ნორმალური რეჟიმი",
+  chaosType: "none",
+  chaosTimer: 0,
+  enemies: [],
+  projectiles: [],
+  particles: [],
+  boss: null
+};
+
+function setScenario(idx) {
+  state.scenarioIdx = ((idx % SCENARIOS.length) + SCENARIOS.length) % SCENARIOS.length;
+  state.scenarioElapsed = 0;
+  const sc = SCENARIOS[state.scenarioIdx];
+  scenarioTitleEl.textContent = sc.name;
+  state.enemies = [];
+  state.projectiles = [];
+
+  if (sc.mode === "boss") {
+    state.boss = { x: 220, y: 130, vx: 1.2, hp: 360, maxHp: 360, radius: 44 };
+  } else {
+    state.boss = null;
+  }
+}
+
+function triggerSillyEvent() {
+  const pickIdx = Math.floor(Math.random() * SILLY_EVENTS.length);
+  state.chaosText = "სირულე: " + SILLY_EVENTS[pickIdx];
+  chaosBannerEl.textContent = state.chaosText;
+  state.chaosTimer = 7.5;
+
+  if (pickIdx === 0) {
+    state.chaosType = "sleepy_x99";
+    state.multiplier = Math.min(999, state.multiplier * 99);
+  } else if (pickIdx === 1) {
+    state.chaosType = "confused_reds";
+    state.enemies.forEach(e => { if (Math.random() < 0.5) e.vy *= -1; });
+  } else if (pickIdx === 2) {
+    state.chaosType = "hype_shots";
+  } else if (pickIdx === 3) {
+    state.chaosType = "boss_backpain";
+  } else if (pickIdx === 4) {
+    state.chaosType = "wind";
+  } else {
+    state.chaosType = "giant_reds";
+  }
+  multBadgeEl.textContent = "x" + state.multiplier;
+}
+
+function boostPower() {
+  if (state.multiplier === 1) state.multiplier = 99;
+  else if (state.multiplier < 99) state.multiplier += 10;
+  else state.multiplier = Math.min(999, state.multiplier + 99);
+  multBadgeEl.textContent = "x" + state.multiplier;
+  spawnParticles(state.aimX, 540, "#38bdf8", 12);
+}
+
+function spawnEnemy() {
+  const sc = SCENARIOS[state.scenarioIdx];
+  const x = 95 + Math.random() * 250;
+  const confused = state.chaosType === "confused_reds" && Math.random() < 0.35;
+  const isGiant = state.chaosType === "giant_reds" && Math.random() < 0.25;
+  const r = isGiant ? 18 : 10;
+  const hp = isGiant ? sc.enemyHp * 2.5 : sc.enemyHp;
+
+  state.enemies.push({
+    x,
+    y: 45,
+    vx: (Math.random() - 0.5) * 0.7,
+    vy: sc.speed * (confused ? -0.7 : 1),
+    hp,
+    r
+  });
+}
+
+function shoot() {
+  const sc = SCENARIOS[state.scenarioIdx];
+  const visualMult = Math.min(8, 1 + Math.floor(Math.log2(state.multiplier + 1)));
+  const damagePerShot = Math.max(2, state.multiplier * 0.45) * (state.chaosType === "hype_shots" ? 2 : 1);
+
+  for (let i = 0; i < visualMult; i++) {
+    const spread = (i - (visualMult - 1) / 2) * 9;
+    state.projectiles.push({
+      x: 340 + spread * 0.5,
+      y: 535,
+      targetX: state.aimX + spread,
+      targetY: 120,
+      speed: sc.mode === "catapult" ? 6.8 : 8.8,
+      damage: damagePerShot / visualMult,
+      isCatapult: sc.mode === "catapult"
+    });
+  }
+}
+
+function spawnParticles(x, y, color, count) {
+  for (let i = 0; i < count; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 1 + Math.random() * 3.5;
+    state.particles.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, life: 24 + Math.random() * 12, color });
+  }
+}
+
+function runAutoLogic(dt) {
+  if (!state.autoPlay) return;
+
+  if (state.boss) {
+    state.aimX += (state.boss.x - state.aimX) * Math.min(1, dt * 8);
+  } else if (state.enemies.length > 0) {
+    let best = state.enemies[0];
+    for (const e of state.enemies) {
+      if (e.y > best.y) best = e;
+    }
+    state.aimX += (best.x - state.aimX) * Math.min(1, dt * 10);
+  } else {
+    state.aimX = 220 + Math.sin(performance.now() * 0.003) * 90;
+  }
+
+  state.autoChaosTimer -= dt;
+  if (state.autoChaosTimer <= 0) {
+    state.autoChaosTimer = 6.5;
+    if (Math.random() < 0.45) boostPower();
+    triggerSillyEvent();
+  }
+
+  const sc = SCENARIOS[state.scenarioIdx];
+  state.scenarioElapsed += dt;
+  if (!state.boss && state.scenarioElapsed >= sc.duration) {
+    setScenario(state.scenarioIdx + 1);
+  }
+}
+
+function update(dt) {
+  runAutoLogic(dt);
+
+  if (state.chaosTimer > 0) {
+    state.chaosTimer -= dt;
+    if (state.chaosTimer <= 0) {
+      state.chaosType = "none";
+      state.chaosText = "სირულე: ნორმალური რეჟიმი";
+      chaosBannerEl.textContent = state.chaosText;
+    }
+  }
+
+  const sc = SCENARIOS[state.scenarioIdx];
+  state.spawnTimer += dt;
+  if (state.spawnTimer >= 1 / sc.spawnRate) {
+    state.spawnTimer = 0;
+    spawnEnemy();
+  }
+
+  const cdMax = state.chaosType === "sleepy_x99" ? 0.55 : 0.24;
+  state.fireCooldown -= dt;
+  if (state.fireCooldown <= 0) {
+    state.fireCooldown = cdMax;
+    shoot();
+  }
+
+  for (let i = state.projectiles.length - 1; i >= 0; i--) {
+    const p = state.projectiles[i];
+    const windX = state.chaosType === "wind" ? Math.sin(performance.now() * 0.008) * 1.4 : 0;
+    const dx = p.targetX - p.x;
+    const dy = p.targetY - p.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    p.x += (dx / dist) * p.speed + windX;
+    p.y += (dy / dist) * p.speed;
+
+    if (state.boss) {
+      const bDist = Math.hypot(p.x - state.boss.x, p.y - state.boss.y);
+      if (bDist < state.boss.radius + 8) {
+        state.boss.hp -= p.damage;
+        spawnParticles(p.x, p.y, "#60a5fa", 4);
+        state.projectiles.splice(i, 1);
+        if (state.boss.hp <= 0) {
+          spawnParticles(state.boss.x, state.boss.y, "#f43f5e", 35);
+          state.boss = null;
+          state.multiplier += 25;
+          multBadgeEl.textContent = "x" + state.multiplier;
+          setScenario(state.scenarioIdx + 1);
+        }
+        continue;
+      }
+    }
+
+    let hit = false;
+    for (let j = state.enemies.length - 1; j >= 0; j--) {
+      const e = state.enemies[j];
+      if (Math.hypot(p.x - e.x, p.y - e.y) < e.r + 8) {
+        e.hp -= p.damage;
+        hit = true;
+        spawnParticles(p.x, p.y, "#38bdf8", 3);
+        if (e.hp <= 0) {
+          spawnParticles(e.x, e.y, "#ef4444", 7);
+          state.enemies.splice(j, 1);
+          state.score += 1;
+          if (state.score % 25 === 0) {
+            state.multiplier += 1;
+            multBadgeEl.textContent = "x" + state.multiplier;
+          }
+        }
+        break;
+      }
+    }
+
+    if (hit || dist < 10 || p.y < 20) {
+      state.projectiles.splice(i, 1);
+    }
+  }
+
+  for (let i = state.enemies.length - 1; i >= 0; i--) {
+    const e = state.enemies[i];
+    e.x += e.vx;
+    e.y += e.vy;
+    if (e.x < 92 || e.x > 348) e.vx *= -1;
+    if (e.y < 30) e.vy = Math.abs(e.vy);
+
+    if (e.y > 575) {
+      state.enemies.splice(i, 1);
+      state.multiplier = Math.max(1, Math.floor(state.multiplier * 0.75));
+      multBadgeEl.textContent = "x" + state.multiplier;
+    }
+  }
+
+  if (state.boss) {
+    const b = state.boss;
+    const speedFactor = state.chaosType === "boss_backpain" ? 0.35 : 1;
+    b.x += b.vx * speedFactor;
+    if (b.x < 120 || b.x > 320) b.vx *= -1;
+  }
+
+  for (let i = state.particles.length - 1; i >= 0; i--) {
+    const pt = state.particles[i];
+    pt.x += pt.vx;
+    pt.y += pt.vy;
+    pt.life -= 1;
+    if (pt.life <= 0) state.particles.splice(i, 1);
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  grad.addColorStop(0, "#7dd3fc");
+  grad.addColorStop(1, "#bae6fd");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.fillRect(75, 0, 290, canvas.height);
+
+  ctx.fillStyle = "#dc2626";
+  ctx.fillRect(110, 0, 220, canvas.height);
+
+  ctx.fillStyle = "#64748b";
+  ctx.fillRect(65, 0, 12, canvas.height);
+  ctx.fillRect(363, 0, 12, canvas.height);
+
+  ctx.fillStyle = "#2563eb";
+  ctx.font = "bold 12px sans-serif";
+  for (let y = 70; y < 520; y += 55) {
+    ctx.fillRect(32, y - 12, 28, 20);
+    ctx.fillStyle = "#fff";
+    ctx.fillText("+1", 38, y + 2);
+    ctx.fillStyle = "#2563eb";
+  }
+
+  ctx.save();
+  ctx.setLineDash([6, 6]);
+  ctx.strokeStyle = "rgba(37, 99, 235, 0.55)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(340, 535);
+  ctx.lineTo(state.aimX, 140);
+  ctx.stroke();
+  ctx.restore();
+
+  const isCatapult = SCENARIOS[state.scenarioIdx].mode === "catapult";
+  ctx.fillStyle = isCatapult ? "#92400e" : "#1d4ed8";
+  ctx.fillRect(310, 515, 58, 48);
+  ctx.fillStyle = isCatapult ? "#d97706" : "#60a5fa";
+  ctx.fillRect(318, 503, 42, 14);
+
+  for (const e of state.enemies) {
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#7f1d1d";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  if (state.boss) {
+    const b = state.boss;
+    ctx.fillStyle = "#b91c1c";
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#fef08a";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    const barW = 160;
+    const barX = (canvas.width - barW) / 2;
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(barX, 20, barW, 14);
+    ctx.fillStyle = "#ef4444";
+    ctx.fillRect(barX + 2, 22, Math.max(0, (barW - 4) * (b.hp / b.maxHp)), 10);
+  }
+
+  for (const p of state.projectiles) {
+    ctx.fillStyle = p.isCatapult ? "#f59e0b" : "#3b82f6";
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.isCatapult ? 7 : 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (const pt of state.particles) {
+    ctx.fillStyle = pt.color;
+    ctx.fillRect(pt.x, pt.y, 4, 4);
+  }
+
+  ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+  ctx.fillRect(90, 615, 260, 44);
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 16px sans-serif";
+  ctx.fillText(`ქულა: ${state.score}   |   ძალა: x${state.multiplier}`, 112, 643);
+}
+
+let lastTime = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function updateAimFromClientX(clientX) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  state.aimX = Math.max(85, Math.min(355, (clientX - rect.left) * scaleX));
+}
+
+canvas.addEventListener("pointermove", (e) => {
+  if (e.buttons || e.pointerType === "touch") updateAimFromClientX(e.clientX);
+});
+canvas.addEventListener("pointerdown", (e) => {
+  updateAimFromClientX(e.clientX);
+  shoot();
+});
+
+btnAuto.addEventListener("click", () => {
+  state.autoPlay = !state.autoPlay;
+  btnAuto.textContent = state.autoPlay ? "AUTO: ON" : "AUTO: OFF";
+  btnAuto.classList.toggle("active", state.autoPlay);
+});
+document.getElementById("btnBoost").addEventListener("click", boostPower);
+document.getElementById("btnChaos").addEventListener("click", triggerSillyEvent);
+document.getElementById("btnNext").addEventListener("click", () => setScenario(state.scenarioIdx + 1));
+
+setScenario(0);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
